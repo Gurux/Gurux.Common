@@ -35,6 +35,8 @@ public abstract class GXMediaBase : IGXAsyncMedia, IDisposable, IAsyncDisposable
 {
     /// <summary>Monitor used by legacy synchronous request and reply exchanges.</summary>
     private readonly object synchronous = new();
+    /// <summary>Serializes probes of the synchronous monitor in <see cref="IsSynchronous"/>.</summary>
+    private readonly object synchronousProbe = new();
     /// <summary>Serializes event packet framing and end-of-packet changes.</summary>
     private readonly object framing = new();
     /// <summary>Accumulates unsolicited input until complete event packets are available.</summary>
@@ -118,13 +120,18 @@ public abstract class GXMediaBase : IGXAsyncMedia, IDisposable, IAsyncDisposable
                 return true;
             }
 
-            if (!Monitor.TryEnter(synchronous))
+            // Probes run one at a time: otherwise a probe from another receive thread holds the
+            // monitor for a moment and this probe would mistake it for a synchronous exchange.
+            lock (synchronousProbe)
             {
-                return true;
-            }
+                if (!Monitor.TryEnter(synchronous))
+                {
+                    return true;
+                }
 
-            Monitor.Exit(synchronous);
-            return false;
+                Monitor.Exit(synchronous);
+                return false;
+            }
         }
     }
 
@@ -189,31 +196,32 @@ public abstract class GXMediaBase : IGXAsyncMedia, IDisposable, IAsyncDisposable
         }
         else
         {
-            List<byte[]> packets = [];
+            object? end;
             lock (framing)
             {
-                if (eop == null)
-                {
-                    packets.Add(data);
-                }
-                else
-                {
-                    var pending = packetBuffer ?? eventBuffer;
-                    pending.AppendData(data);
-                    while (true)
-                    {
-                        var packet = new ReceiveParameters<byte[]>
-                        {
-                            Eop = eop,
-                            WaitTime = 0
-                        };
-                        if (!pending.Receive(packet))
-                        {
-                            break;
-                        }
+                end = eop;
+            }
 
-                        packets.Add(packet.Reply!);
-                    }
+            if (end == null)
+            {
+                OnReceived?.Invoke(this, new ReceiveEventArgs(data, sender));
+                return;
+            }
+
+            List<byte[]> packets;
+            if (packetBuffer == null)
+            {
+                lock (framing)
+                {
+                    packets = SplitPackets(eventBuffer, data, eop);
+                }
+            }
+            else
+            {
+                // A session buffer belongs to one client, so other clients are not blocked.
+                lock (packetBuffer)
+                {
+                    packets = SplitPackets(packetBuffer, data, end);
                 }
             }
 
@@ -222,6 +230,39 @@ public abstract class GXMediaBase : IGXAsyncMedia, IDisposable, IAsyncDisposable
                 OnReceived?.Invoke(this, new ReceiveEventArgs(packet, sender));
             }
         }
+    }
+
+    /// <summary>Appends received bytes and removes every complete packet.</summary>
+    /// <param name="pending">Framing buffer holding incomplete packet bytes.</param>
+    /// <param name="data">Newly received bytes.</param>
+    /// <param name="end">End-of-packet marker, or null to deliver the data as one packet.</param>
+    /// <returns>Complete packets in arrival order.</returns>
+    private static List<byte[]> SplitPackets(GXSynchronousMediaBase pending, byte[] data, object? end)
+    {
+        List<byte[]> packets = [];
+        if (end == null)
+        {
+            packets.Add(data);
+            return packets;
+        }
+
+        pending.AppendData(data);
+        while (true)
+        {
+            var packet = new ReceiveParameters<byte[]>
+            {
+                Eop = end,
+                WaitTime = 0
+            };
+            if (!pending.Receive(packet))
+            {
+                break;
+            }
+
+            packets.Add(packet.Reply!);
+        }
+
+        return packets;
     }
 
     /// <summary>Reports a transport error and wakes pending reads.</summary>
