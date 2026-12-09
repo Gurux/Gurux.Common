@@ -42,8 +42,10 @@ public sealed class GXSynchronousMediaBase
     private readonly SemaphoreSlim reader = new(1, 1);
     /// <summary>Maximum number of unread bytes permitted in owned storage.</summary>
     private readonly int maximumSize;
-    /// <summary>Owned byte storage containing the unread region.</summary>
-    private byte[] buffer;
+    /// <summary>Capacity allocated when the first bytes arrive.</summary>
+    private readonly int initialSize;
+    /// <summary>Owned byte storage containing the unread region; empty until the first bytes arrive.</summary>
+    private byte[] buffer = [];
     /// <summary>Offset of the first unread byte in owned storage.</summary>
     private int start;
     /// <summary>Number of unread bytes in owned storage.</summary>
@@ -68,7 +70,7 @@ public sealed class GXSynchronousMediaBase
             throw new ArgumentOutOfRangeException(nameof(maximumSize));
         }
 
-        buffer = new byte[bufferSize];
+        initialSize = bufferSize;
         this.maximumSize = maximumSize;
     }
 
@@ -175,7 +177,7 @@ public sealed class GXSynchronousMediaBase
             int required = length + data.Length;
             if (required > buffer.Length)
             {
-                var next = new byte[(int)Math.Min(maximumSize, Math.Max((long)required, (long)buffer.Length * 2))];
+                var next = new byte[(int)Math.Min(maximumSize, Math.Max(Math.Max((long)required, (long)buffer.Length * 2), initialSize))];
                 buffer.AsSpan(start, length).CopyTo(next);
                 buffer = next;
                 start = 0;
