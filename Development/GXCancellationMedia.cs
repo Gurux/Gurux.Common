@@ -37,31 +37,32 @@ namespace Gurux.Common
     public sealed class GXCancellationMedia(IGXAsyncMedia inner, CancellationToken applicationToken) : IGXAsyncMedia
     {
         /// <summary>Transport receiving forwarded operations and retaining ownership of its resources.</summary>
-        private readonly IGXAsyncMedia inner = inner ?? throw new ArgumentNullException(nameof(inner));
+        private readonly IGXAsyncMedia _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+
         /// <summary>Application lifetime token linked to transport opens, sends and receives.</summary>
-        private readonly CancellationToken applicationToken = applicationToken;
+        private readonly CancellationToken _applicationToken = applicationToken;
 
         /// <inheritdoc/>
         /// <remarks>Application cancellation is observed in addition to any operation cancellation token.</remarks>
         public async Task OpenAsync(CancellationToken cancellationToken = default)
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(applicationToken, cancellationToken);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_applicationToken, cancellationToken);
             linked.Token.ThrowIfCancellationRequested();
-            if (inner.IsOpen)
+            if (_inner.IsOpen)
             {
                 return;
             }
 
             try
             {
-                await inner.OpenAsync(linked.Token).ConfigureAwait(false);
+                await _inner.OpenAsync(linked.Token).ConfigureAwait(false);
             }
             catch
             {
                 // Preserve the open/cancellation failure if transport cleanup also fails.
                 try
                 {
-                    await inner.CloseAsync().ConfigureAwait(false);
+                    await _inner.CloseAsync().ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -75,97 +76,120 @@ namespace Gurux.Common
         /// <remarks>Application cancellation is observed in addition to any operation cancellation token.</remarks>
         public async Task<bool> ReceiveAsync<T>(ReceiveParameters<T> args, CancellationToken cancellationToken = default)
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(applicationToken, cancellationToken);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_applicationToken, cancellationToken);
             linked.Token.ThrowIfCancellationRequested();
-            return await inner.ReceiveAsync(args, linked.Token).ConfigureAwait(false);
+            return await _inner.ReceiveAsync(args, linked.Token).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
         /// <remarks>Application cancellation is observed in addition to any operation cancellation token.</remarks>
         public async ValueTask SendAsync(ReadOnlyMemory<byte> data, string? receiver = null, CancellationToken cancellationToken = default)
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(applicationToken, cancellationToken);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_applicationToken, cancellationToken);
             linked.Token.ThrowIfCancellationRequested();
-            await inner.SendAsync(data, receiver, linked.Token).ConfigureAwait(false);
+            await _inner.SendAsync(data, receiver, linked.Token).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
         /// <remarks>Application cancellation is observed in addition to any operation cancellation token.</remarks>
         public void Open() => OpenAsync().GetAwaiter().GetResult();
+
         /// <inheritdoc/>
         /// <remarks>Application cancellation is observed in addition to any operation cancellation token.</remarks>
         public bool Receive<T>(ReceiveParameters<T> args) => ReceiveAsync(args).GetAwaiter().GetResult();
+
         /// <inheritdoc/>
         /// <remarks>Application cancellation is observed in addition to any operation cancellation token.</remarks>
         public void Send(object data, string receiver)
         {
-            applicationToken.ThrowIfCancellationRequested();
-            inner.Send(data, receiver);
+            _applicationToken.ThrowIfCancellationRequested();
+            _inner.Send(data, receiver);
         }
 
         // Closing must remain possible after application cancellation.
-        /// <inheritdoc/>
-        public Task CloseAsync() => inner.CloseAsync();
-        /// <inheritdoc/>
-        public void Close() => inner.Close();
-        /// <inheritdoc/>
-        public IDisposable BeginSynchronous() => inner.BeginSynchronous();
-        /// <inheritdoc/>
-        public event EventHandler<ReceiveEventArgs>? OnReceived { add => inner.OnReceived += value; remove => inner.OnReceived -= value; }
 
         /// <inheritdoc/>
-        public event EventHandler<MediaErrorEventArgs>? OnError { add => inner.OnError += value; remove => inner.OnError -= value; }
+        public Task CloseAsync() => _inner.CloseAsync();
 
         /// <inheritdoc/>
-        public event EventHandler<MediaStateEventArgs>? OnMediaStateChange { add => inner.OnMediaStateChange += value; remove => inner.OnMediaStateChange -= value; }
+        public void Close() => _inner.Close();
 
         /// <inheritdoc/>
-        public event EventHandler<TraceEventArgs>? OnTrace { add => inner.OnTrace += value; remove => inner.OnTrace -= value; }
+        public IDisposable BeginSynchronous() => _inner.BeginSynchronous();
 
         /// <inheritdoc/>
-        public void Copy(object target) => inner.Copy(target);
-        /// <inheritdoc/>
-        public string Name => inner.Name;
-        /// <inheritdoc/>
-        public TraceLevel Trace { get => inner.Trace; set => inner.Trace = value; }
-        /// <inheritdoc/>
-        public bool IsOpen => inner.IsOpen;
+        public event EventHandler<ReceiveEventArgs>? OnReceived { add => _inner.OnReceived += value; remove => _inner.OnReceived -= value; }
 
         /// <inheritdoc/>
-        public bool Properties(IGXWindow? parent = null) => inner.Properties(parent);
-        /// <inheritdoc/>
-        public Task<bool> PropertiesAsync(IGXWindow? parent = null, CancellationToken cancellationToken = default) => inner.PropertiesAsync(parent, cancellationToken);
-        /// <inheritdoc/>
-        public IGXWindow? PropertiesForm => inner.PropertiesForm;
-        /// <inheritdoc/>
-        public string MediaType => inner.MediaType;
-        /// <inheritdoc/>
-        public bool Enabled => inner.Enabled;
-        /// <inheritdoc/>
-        public string? Settings { get => inner.Settings; set => inner.Settings = value; }
-        /// <inheritdoc/>
-        public string? JsonSettings { get => inner.JsonSettings; set => inner.JsonSettings = value; }
-        /// <inheritdoc/>
-        public object? Synchronous => inner.Synchronous;
-        /// <inheritdoc/>
-        public bool IsSynchronous => inner.IsSynchronous;
+        public event EventHandler<MediaErrorEventArgs>? OnError { add => _inner.OnError += value; remove => _inner.OnError -= value; }
 
         /// <inheritdoc/>
-        public void ResetSynchronousBuffer() => inner.ResetSynchronousBuffer();
-        /// <inheritdoc/>
-        public ulong BytesSent => inner.BytesSent;
-        /// <inheritdoc/>
-        public ulong BytesReceived => inner.BytesReceived;
+        public event EventHandler<MediaStateEventArgs>? OnMediaStateChange { add => _inner.OnMediaStateChange += value; remove => _inner.OnMediaStateChange -= value; }
 
         /// <inheritdoc/>
-        public void ResetByteCounters() => inner.ResetByteCounters();
+        public event EventHandler<TraceEventArgs>? OnTrace { add => _inner.OnTrace += value; remove => _inner.OnTrace -= value; }
+
         /// <inheritdoc/>
-        public IReadOnlyList<GXValidationError> Validate() => inner.Validate();
+        public void Copy(object target) => _inner.Copy(target);
+
         /// <inheritdoc/>
-        public object? Eop { get => inner.Eop; set => inner.Eop = value; }
+        public string Name => _inner.Name;
+
         /// <inheritdoc/>
-        public int ConfigurableSettings { get => inner.ConfigurableSettings; set => inner.ConfigurableSettings = value; }
+        public TraceLevel Trace { get => _inner.Trace; set => _inner.Trace = value; }
+
         /// <inheritdoc/>
-        public object SyncRoot => inner.SyncRoot;
+        public bool IsOpen => _inner.IsOpen;
+
+        /// <inheritdoc/>
+        public bool Properties(IGXWindow? parent = null) => _inner.Properties(parent);
+
+        /// <inheritdoc/>
+        public Task<bool> PropertiesAsync(IGXWindow? parent = null, CancellationToken cancellationToken = default) => _inner.PropertiesAsync(parent, cancellationToken);
+
+        /// <inheritdoc/>
+        public IGXWindow? PropertiesForm => _inner.PropertiesForm;
+
+        /// <inheritdoc/>
+        public string MediaType => _inner.MediaType;
+
+        /// <inheritdoc/>
+        public bool Enabled => _inner.Enabled;
+
+        /// <inheritdoc/>
+        public string? Settings { get => _inner.Settings; set => _inner.Settings = value; }
+
+        /// <inheritdoc/>
+        public string? JsonSettings { get => _inner.JsonSettings; set => _inner.JsonSettings = value; }
+
+        /// <inheritdoc/>
+        public object? Synchronous => _inner.Synchronous;
+
+        /// <inheritdoc/>
+        public bool IsSynchronous => _inner.IsSynchronous;
+
+        /// <inheritdoc/>
+        public void ResetSynchronousBuffer() => _inner.ResetSynchronousBuffer();
+
+        /// <inheritdoc/>
+        public ulong BytesSent => _inner.BytesSent;
+
+        /// <inheritdoc/>
+        public ulong BytesReceived => _inner.BytesReceived;
+
+        /// <inheritdoc/>
+        public void ResetByteCounters() => _inner.ResetByteCounters();
+
+        /// <inheritdoc/>
+        public IReadOnlyList<GXValidationError> Validate() => _inner.Validate();
+
+        /// <inheritdoc/>
+        public object? Eop { get => _inner.Eop; set => _inner.Eop = value; }
+
+        /// <inheritdoc/>
+        public int ConfigurableSettings { get => _inner.ConfigurableSettings; set => _inner.ConfigurableSettings = value; }
+
+        /// <inheritdoc/>
+        public object SyncRoot => _inner.SyncRoot;
     }
 }

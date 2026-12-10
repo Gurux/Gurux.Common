@@ -41,21 +41,25 @@ namespace Gurux.Common
         /// </summary>
         [EnumMember(Value = "1")]
         Sent = 0x1,
+
         /// <summary>
         /// Data is received.
         /// </summary>
         [EnumMember(Value = "2")]
         Received = 0x2,
+
         /// <summary>
         /// Error has occurred.
         /// </summary>
         [EnumMember(Value = "4")]
         Error = 0x4,
+
         /// <summary>
         /// Warning.
         /// </summary>
         [EnumMember(Value = "8")]
         Warning = 0x8,
+
         /// <summary>
         /// Informational messages, including connection state notifications.
         /// </summary>

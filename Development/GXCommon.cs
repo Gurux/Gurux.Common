@@ -100,7 +100,12 @@ namespace Gurux.Common
         /// <returns>Parsed options in input order.</returns>
         /// <exception cref="ArgumentException">An option has an invalid prefix, length, or option character.</exception>
         /// <exception cref="ArgumentNullException">An input argument is null.</exception>
-        /// <remarks>Options must have exactly one character after the prefix. A missing trailing value is reported using GXCmdParameter.Missing.</remarks>
+        /// <remarks>
+        /// Options must have exactly one character after the prefix. A required value is reported
+        /// using GXCmdParameter.Missing when absent, null, or a two-character option token
+        /// consisting of '-' or '/' followed by a letter. Parsing stops at the missing value.
+        /// Negative numbers and longer file paths are accepted as values.
+        /// </remarks>
         /// <example>
         /// <code>
         /// var options = GXCommon.GetParameters(new[] { "-p", "COM1", "-v" }, "p:v");
@@ -134,7 +139,14 @@ namespace Gurux.Common
                         c.Missing = true;
                         break;
                     }
-                    c.Value = args[index];
+                    string? value = args[index];
+                    if (value == null || (value.Length == 2 &&
+                        (value[0] == '-' || value[0] == '/') && char.IsLetter(value[1])))
+                    {
+                        c.Missing = true;
+                        break;
+                    }
+                    c.Value = value;
                 }
             }
             return list;

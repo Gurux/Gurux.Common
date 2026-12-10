@@ -36,18 +36,22 @@ namespace Gurux.Common
         /// Media is closed.<br/>            
         /// </summary>
         Closed = 1,
+
         /// <summary>
         /// Media is open.<br/>            
         /// </summary>
         Open = 2,
+
         /// <summary>
         /// Media is opening.<br/>
         /// </summary>
         Opening = 3,
+
         /// <summary>
         /// Media is closing.<br/>            
         /// </summary>
         Closing = 4,
+
         /// <summary>
         /// GXClients Media type has changed.<br/>            
         /// </summary>

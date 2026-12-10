@@ -40,6 +40,7 @@ namespace Gurux.Common
     /// </remarks>
     public class ReceiveParameters<T>
     {        
+
         /// <summary>
         /// Initializes parameters with peeking disabled and an infinite wait time.
         /// </summary>
@@ -48,6 +49,7 @@ namespace Gurux.Common
             Peek = false;
             WaitTime = -1;
         }
+
         /// <summary>
         /// Gets or sets whether returned bytes remain available for subsequent receives.
         /// </summary>

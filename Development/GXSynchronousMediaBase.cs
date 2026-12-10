@@ -37,30 +37,44 @@ namespace Gurux.Common;
 public sealed class GXSynchronousMediaBase
 {
     /// <summary>Serializes access to the receive storage and connection generation.</summary>
-    private readonly object sync = new();
+    private readonly object _sync = new();
+
     /// <summary>Allows one receive operation to inspect and consume bytes at a time.</summary>
-    private readonly SemaphoreSlim reader = new(1, 1);
+    private readonly SemaphoreSlim _reader = new(1, 1);
+
     /// <summary>Maximum number of unread bytes permitted in owned storage.</summary>
-    private readonly int maximumSize;
-    /// <summary>Owned byte storage containing the unread region.</summary>
-    private byte[] buffer;
+    private readonly int _maximumSize;
+
+    /// <summary>Minimum capacity allocated when the first bytes arrive.</summary>
+    private readonly int _initialSize;
+
+    /// <summary>Owned byte storage containing the unread region; empty until the first bytes arrive.</summary>
+    private byte[] _buffer = [];
+
     /// <summary>Offset of the first unread byte in owned storage.</summary>
-    private int start;
+    private int _start;
+
     /// <summary>Number of unread bytes in owned storage.</summary>
-    private int length;
+    private int _length;
+
     /// <summary>Connection generation used to isolate pending readers after lifecycle changes.</summary>
-    private int generation;
+    private int _generation;
+
     /// <summary>Whether the current connection generation is closed.</summary>
-    private bool closed;
+    private bool _closed;
+
     /// <summary>Transport failure rethrown by pending receive operations.</summary>
-    private Exception? error;
+    private Exception? _error;
+
     /// <summary>Signal replaced whenever receive state changes.</summary>
-    private TaskCompletionSource changed = NewSignal();
+    private TaskCompletionSource _changed = NewSignal();
+
     /// <summary>Creates a buffer with a configurable upper bound (16 MiB by default).</summary>
-    /// <param name="bufferSize">Initial storage capacity in bytes.</param>
+    /// <remarks>Byte storage is allocated on the first accepted nonempty append and retained across Open, Close and Reset.</remarks>
+    /// <param name="bufferSize">Minimum initial storage capacity in bytes (1500 by default), allocated when data first arrives.</param>
     /// <param name="maximumSize">Maximum unread storage capacity in bytes.</param>
     /// <exception cref="ArgumentOutOfRangeException">The initial size is nonpositive or exceeds the maximum.</exception>
-    public GXSynchronousMediaBase(int bufferSize = 4096, int maximumSize = 16 * 1024 * 1024)
+    public GXSynchronousMediaBase(int bufferSize = 1500, int maximumSize = 16 * 1024 * 1024)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferSize);
         if (maximumSize < bufferSize)
@@ -68,8 +82,8 @@ public sealed class GXSynchronousMediaBase
             throw new ArgumentOutOfRangeException(nameof(maximumSize));
         }
 
-        buffer = new byte[bufferSize];
-        this.maximumSize = maximumSize;
+        _initialSize = bufferSize;
+        _maximumSize = maximumSize;
     }
 
     /// <summary>Number of bytes currently buffered.</summary>
@@ -77,9 +91,9 @@ public sealed class GXSynchronousMediaBase
     {
         get
         {
-            lock (sync)
+            lock (_sync)
             {
-                return length;
+                return _length;
             }
         }
     }
@@ -87,23 +101,24 @@ public sealed class GXSynchronousMediaBase
     /// <summary>Creates a signal whose continuations run outside the buffer lock.</summary>
     /// <returns>An incomplete asynchronous change signal.</returns>
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>Replaces and completes the current change signal to wake pending readers.</summary>
     private void Pulse()
     {
-        var previous = changed;
-        changed = NewSignal();
+        var previous = _changed;
+        _changed = NewSignal();
         previous.TrySetResult();
     }
 
     /// <summary>Starts a new connection generation, clearing buffered bytes and errors.</summary>
     public void Open()
     {
-        lock (sync)
+        lock (_sync)
         {
-            generation++;
-            closed = false;
-            error = null;
-            start = length = 0;
+            _generation++;
+            _closed = false;
+            _error = null;
+            _start = _length = 0;
             Pulse();
         }
     }
@@ -111,10 +126,10 @@ public sealed class GXSynchronousMediaBase
     /// <summary>Closes the current generation and wakes pending readers.</summary>
     public void Close()
     {
-        lock (sync)
+        lock (_sync)
         {
-            closed = true;
-            generation++;
+            _closed = true;
+            _generation++;
             Pulse();
         }
     }
@@ -122,10 +137,10 @@ public sealed class GXSynchronousMediaBase
     /// <summary>Clears unread bytes and resets incremental searches.</summary>
     public void Reset()
     {
-        lock (sync)
+        lock (_sync)
         {
-            start = length = 0;
-            generation++;
+            _start = _length = 0;
+            _generation++;
             Pulse();
         }
     }
@@ -136,9 +151,9 @@ public sealed class GXSynchronousMediaBase
     public void SetException(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        lock (sync)
+        lock (_sync)
         {
-            error = exception;
+            _error = exception;
             Pulse();
         }
     }
@@ -149,6 +164,7 @@ public sealed class GXSynchronousMediaBase
     /// <param name="count">Number of bytes to copy.</param>
     /// <exception cref="ArgumentOutOfRangeException">The source range is invalid.</exception>
     public void AppendData(byte[] data, int index, int count) => AppendData(data.AsSpan(index, count));
+
     /// <summary>Copies data into owned storage and wakes pending readers.</summary>
     /// <remarks>Empty input and input received while closed are ignored.</remarks>
     /// <param name="data">Bytes copied into owned unread storage.</param>
@@ -160,34 +176,34 @@ public sealed class GXSynchronousMediaBase
             return;
         }
 
-        lock (sync)
+        lock (_sync)
         {
-            if (closed)
+            if (_closed)
             {
                 return;
             }
 
-            if (data.Length > maximumSize - length)
+            if (data.Length > _maximumSize - _length)
             {
                 throw new InvalidOperationException(Properties.Resources.ReceiveBufferCapacityExceeded);
             }
 
-            int required = length + data.Length;
-            if (required > buffer.Length)
+            int required = _length + data.Length;
+            if (required > _buffer.Length)
             {
-                var next = new byte[(int)Math.Min(maximumSize, Math.Max((long)required, (long)buffer.Length * 2))];
-                buffer.AsSpan(start, length).CopyTo(next);
-                buffer = next;
-                start = 0;
+                var next = new byte[(int)Math.Min(_maximumSize, Math.Max(Math.Max((long)required, (long)_buffer.Length * 2), _initialSize))];
+                _buffer.AsSpan(_start, _length).CopyTo(next);
+                _buffer = next;
+                _start = 0;
             }
-            else if (start + required > buffer.Length)
+            else if (_start + required > _buffer.Length)
             {
-                buffer.AsSpan(start, length).CopyTo(buffer);
-                start = 0;
+                _buffer.AsSpan(_start, _length).CopyTo(_buffer);
+                _start = 0;
             }
 
-            data.CopyTo(buffer.AsSpan(start + length));
-            length = required;
+            data.CopyTo(_buffer.AsSpan(_start + _length));
+            _length = required;
             Pulse();
         }
     }
@@ -197,6 +213,7 @@ public sealed class GXSynchronousMediaBase
     /// <param name="args">Receive conditions and accumulated reply.</param>
     /// <returns>Whether the requested receive conditions were satisfied.</returns>
     public bool Receive<T>(ReceiveParameters<T> args) => ReceiveAsync(args).GetAwaiter().GetResult();
+
     /// <summary>Waits for a packet without blocking a thread.</summary>
     /// <remarks>
     /// Matching and reply accumulation follow <see cref="ReceiveParameters{T}"/>. Only one reader can inspect
@@ -232,12 +249,12 @@ public sealed class GXSynchronousMediaBase
 
         long began = Stopwatch.GetTimestamp();
         int connection;
-        lock (sync)
+        lock (_sync)
         {
-            connection = generation;
+            connection = _generation;
         }
 
-        if (!await reader.WaitAsync(Remaining(args.WaitTime, began), cancellationToken).ConfigureAwait(false))
+        if (!await _reader.WaitAsync(Remaining(args.WaitTime, began), cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
@@ -249,26 +266,26 @@ public sealed class GXSynchronousMediaBase
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Task signal;
-                lock (sync)
+                lock (_sync)
                 {
-                    if (connection != generation || closed)
+                    if (connection != _generation || _closed)
                     {
                         return false;
                     }
 
-                    if (error != null)
+                    if (_error != null)
                     {
-                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(_error).Throw();
                     }
 
                     int packet = -1;
-                    ReadOnlySpan<byte> data = buffer.AsSpan(start, length);
+                    ReadOnlySpan<byte> data = _buffer.AsSpan(_start, _length);
                     if (patterns.Length == 0)
                     {
                         int needed = Math.Max(1, args.Count);
-                        if (length >= needed)
+                        if (_length >= needed)
                         {
-                            packet = args.AllData ? length : needed;
+                            packet = args.AllData ? _length : needed;
                         }
                     }
                     else
@@ -278,7 +295,7 @@ public sealed class GXSynchronousMediaBase
                             var pattern = patterns[i];
                             // A match ending before Count cannot finish this packet.
                             int from = Math.Max(scanned[i], Math.Max(0, args.Count - pattern.Length));
-                            if (from <= length)
+                            if (from <= _length)
                             {
                                 int match = data[from..].IndexOf(pattern);
                                 if (match >= 0)
@@ -291,17 +308,17 @@ public sealed class GXSynchronousMediaBase
                                 }
                             }
 
-                            scanned[i] = Math.Max(0, length - pattern.Length + 1);
+                            scanned[i] = Math.Max(0, _length - pattern.Length + 1);
                         }
                     }
 
                     bool satisfied = packet >= 0;
                     bool timedOut = Remaining(args.WaitTime, began) == 0;
-                    if (satisfied || (timedOut && args.AllData && length != 0))
+                    if (satisfied || (timedOut && args.AllData && _length != 0))
                     {
                         if (args.AllData)
                         {
-                            packet = length;
+                            packet = _length;
                         }
 
                         byte[] owned = data[..packet].ToArray();
@@ -309,11 +326,11 @@ public sealed class GXSynchronousMediaBase
                         T converted = ConvertReply<T>(owned, args.Reply);
                         if (!args.Peek)
                         {
-                            start += packet;
-                            length -= packet;
-                            if (length == 0)
+                            _start += packet;
+                            _length -= packet;
+                            if (_length == 0)
                             {
-                                start = 0;
+                                _start = 0;
                             }
                         }
 
@@ -327,7 +344,7 @@ public sealed class GXSynchronousMediaBase
                         return false;
                     }
 
-                    signal = changed.Task;
+                    signal = _changed.Task;
                 }
 
                 try
@@ -348,7 +365,7 @@ public sealed class GXSynchronousMediaBase
         }
         finally
         {
-            reader.Release();
+            _reader.Release();
         }
     }
 

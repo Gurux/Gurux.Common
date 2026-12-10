@@ -32,6 +32,7 @@ public interface IGXMediaSettingsEditor
 {
     /// <summary>Current editor window, or null when no view exists.</summary>
     IGXWindow? Window { get; }
+
     /// <summary>Shows staged settings; applies changes only when accepted.</summary>
     /// <param name="media">Media whose settings are staged and updated on acceptance.</param>
     /// <param name="parent">Optional parent window.</param>

@@ -59,6 +59,7 @@ namespace Gurux.Common
             get;
             set;
         }
+
         /// <summary>
         /// Gets or sets transport-specific sender information.
         /// </summary>

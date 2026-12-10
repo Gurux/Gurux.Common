@@ -49,6 +49,7 @@ namespace Gurux.Common
             get;
             internal set;
         }
+
         /// <summary>
         /// Gets whether the parser has marked a required option value as missing.
         /// </summary>
